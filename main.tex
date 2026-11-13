@@ -1,0 +1,231 @@
+
+\documentclass[12pt,a4paper]{report}
+
+% 中文支援
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\setmainfont{Times New Roman}
+\setCJKmainfont{Microsoft JhengHei}
+\setCJKmonofont{Microsoft JhengHei}
+
+% 頁面設定
+\usepackage{geometry}
+\geometry{a4paper, margin=2.5cm}
+
+% 圖片與表格
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{array}
+
+% 程式碼排版
+\usepackage{listings}
+\usepackage{xcolor}
+
+% 超連結
+\usepackage{hyperref}
+
+% 程式碼設定
+\lstset{
+    numbers=left,
+    numberstyle=\tiny,
+    stepnumber=1,
+    numbersep=10pt,
+    breaklines=true,
+    frame=single,
+    basicstyle=\ttfamily\small,
+    captionpos=b
+}
+
+\title{LINE Messaging API\\使用與 Webhook 整合實作}
+\author{學號：4113631440}
+\date{\today}
+
+\begin{document}
+
+% 封面
+\maketitle
+
+% 目錄
+\tableofcontents
+\clearpage
+\begingroup
+\let\clearpage\relax
+\let\chapter\section
+\fontsize{9pt}{10pt}\selectfont
+\setlength{\parskip}{0pt}
+\makeatletter
+\def\float@listhead#1{\section*{#1\@mkboth{\MakeUppercase{#1}}{\MakeUppercase{#1}}}}
+\makeatother
+\listoffigures
+\listoftables
+\lstlistoflistings
+\endgroup
+\clearpage
+
+% 第一章
+\chapter{LINE Messaging API 簡介}
+
+\section{什麼是 LINE Messaging API}
+
+LINE Messaging API 是 LINE 提供的開發工具，
+可以讓開發者建立聊天機器人，
+並透過程式自動接收及回覆使用者訊息。
+
+\section{應用場景}
+
+LINE Messaging API 可以應用在以下情境：
+
+\begin{itemize}
+    \item 客服自動回覆
+    \item 訂單查詢
+    \item 活動通知
+    \item 商店資訊查詢
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\fbox{\begin{minipage}{0.78\textwidth}
+\centering
+使用者 LINE App $\longrightarrow$ LINE Platform\\[6pt]
+$\longleftarrow$ 回覆訊息 \hspace{18mm} Webhook POST $\longrightarrow$\\[6pt]
+\hfill 開發者 Webhook 伺服器
+\end{minipage}}
+\caption{LINE Messaging API 的基本訊息流向}
+\label{fig:architecture}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{LINE Messaging API 的常見應用情境}
+\label{tab:scenarios}
+\begin{tabular}{p{0.25\textwidth}p{0.58\textwidth}}
+\toprule
+情境 & 可提供的功能 \\
+\midrule
+客服與 FAQ & 依關鍵字回覆常見問題，必要時轉接人工客服。 \\
+訂單與物流 & 使用者輸入訂單編號後，查詢資料庫並回傳處理狀態。 \\
+活動與提醒 & 傳送預約提醒、優惠或系統通知。 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% 第二章
+\chapter{LINE Developers 註冊與設定}
+
+本章將介紹 LINE Developers 帳號註冊、Provider 建立以及 Channel 設定流程。
+
+\section{註冊與登入}
+首先前往 \href{https://developers.line.biz/}{LINE Developers Console}，以 LINE 帳號登入並同意開發者條款。若是第一次使用，系統會要求填寫顯示名稱及電子郵件。建議使用團隊共用且可長期管理的帳號，並啟用帳號的多因素驗證。
+
+\section{Provider 與 Messaging API Channel}
+Provider 是管理相關 Channel 的容器，例如一個公司可以建立一個 Provider，再在其中建立客服機器人與會員通知兩個 Channel。建立流程如下：
+\begin{enumerate}
+    \item 在 Console 選擇 \textbf{Create a new provider}，輸入組織或專案名稱。
+    \item 進入 Provider 後選擇 \textbf{Create a Messaging API channel}。
+    \item 填入 Channel name、Description、Category、Subcategory 與聯絡電子郵件。
+    \item 閱讀並同意相關規範，按下建立，進入 Channel 的設定頁。
+\end{enumerate}
+
+建立完成後，先確認 Basic settings 與 Messaging API 設定頁都能開啟，再檢查官方帳號是否已可加入好友。若尚未加入好友，測試時即使伺服器正常，也不會收到使用者事件。
+
+% 第三章
+\chapter{Channel Secret 與 Access Token}
+
+Channel Secret 是平台與 Webhook 伺服器之間驗證訊息來源的共享密鑰。LINE 會以它計算 HMAC-SHA256 簽章，並放在 HTTP header 的 \texttt{X-Line-Signature}。伺服器收到請求時，必須使用未修改過的原始 request body 重新計算簽章。
+
+Channel access token 則是伺服器呼叫 LINE Messaging API 時使用的 Bearer credential。兩者都不可提交到 Git 儲存庫、寫入前端 JavaScript 或直接印在日誌中。
+
+在 Channel 的 \textbf{Basic settings} 頁面複製 Channel Secret；在 \textbf{Messaging API} 頁面下方找到 Channel access token 區域，按下 Issue 產生 token。實務上應以環境變數注入程式：
+\begin{lstlisting}[language=bash,caption={以環境變數保存認證資訊}]
+set LINE_CHANNEL_SECRET=replace-with-channel-secret
+set LINE_CHANNEL_ACCESS_TOKEN=replace-with-access-token
+\end{lstlisting}
+
+若 token 疑似外洩，應立即在 Console 重新發行並撤銷舊 token，同時檢查版本控制及部署平台的歷史紀錄。
+
+% 第四章
+\chapter{Webhook 設定與測試}
+
+Webhook URL 必須是可由公網以 HTTPS 存取的網址，並通常以 \texttt{/callback} 結尾，例如 \url{https://example.com/callback}。在 Messaging API 設定頁貼上網址後按下 \textbf{Update}，再開啟 \textbf{Use webhook}。接著按 \textbf{Verify}，伺服器需要在合理時間內回傳 HTTP 200。
+
+本機開發時可先讓 Flask 監聽 5000 port，再用 ngrok 建立暫時的 HTTPS 通道：
+\begin{lstlisting}[language=bash,caption={本機啟動 Flask 與 ngrok}]
+python app.py
+ngrok http 5000
+\end{lstlisting}
+假設 ngrok 顯示 \url{https://abcd-1234.ngrok-free.app}，則在 Console 填入 \url{https://abcd-1234.ngrok-free.app/callback}。免費網址可能在重啟後改變，因此每次測試都要重新更新 Webhook URL。
+
+測試時依序確認：Webhook 可由公網連線、Console 的 Verify 回傳 200、官方帳號已加入好友、伺服器收到 message 事件，以及回覆文字正確。正式服務則應使用固定網域、TLS 憑證、反向代理與監控。
+
+% 第五章
+\chapter{Python LINE Bot 實作}
+
+以下範例使用 Python Flask 接收 POST 請求，使用 HMAC-SHA256 驗證簽章，再解析 JSON 事件。對文字訊息呼叫 Reply API，讓機器人回覆「你說：」加上原文。為避免把秘密直接寫入程式，\texttt{CHANNEL\_SECRET} 與 \texttt{ACCESS\_TOKEN} 由環境變數提供。
+
+\begin{lstlisting}[language=Python,caption={接收並回覆 LINE 文字訊息的 Flask 程式}]
+import base64
+import hashlib
+import hmac
+import os
+import requests
+from flask import Flask, abort, request
+
+app = Flask(__name__)
+CHANNEL_SECRET = os.environ["LINE_CHANNEL_SECRET"]
+ACCESS_TOKEN = os.environ["LINE_CHANNEL_ACCESS_TOKEN"]
+
+def is_valid_signature(body, signature):
+    digest = hmac.new(CHANNEL_SECRET.encode("utf-8"), body, hashlib.sha256).digest()
+    expected = base64.b64encode(digest).decode("utf-8")
+    return hmac.compare_digest(expected, signature or "")
+
+def reply_text(reply_token, text):
+    headers = {"Authorization": f"Bearer {ACCESS_TOKEN}",
+               "Content-Type": "application/json"}
+    payload = {"replyToken": reply_token,
+               "messages": [{"type": "text", "text": text}]}
+    response = requests.post(
+        "https://api.line.me/v2/bot/message/reply",
+        headers=headers, json=payload, timeout=10)
+    response.raise_for_status()
+
+@app.post("/callback")
+def callback():
+    body = request.get_data()
+    if not is_valid_signature(body, request.headers.get("X-Line-Signature")):
+        abort(400, description="Invalid signature")
+    for event in request.get_json().get("events", []):
+        if event.get("type") != "message":
+            continue
+        message = event.get("message", {})
+        if message.get("type") == "text":
+            reply_text(event["replyToken"], "你說：" + message.get("text", ""))
+    return "OK", 200
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)
+\end{lstlisting}
+
+程式先以 \texttt{request.get\_data()} 取得原始位元組，避免 JSON 重新序列化造成簽章不一致。\texttt{hmac.compare\_digest} 用於安全比較簽章；通過驗證後才處理事件，並以 \texttt{raise\_for\_status} 讓 LINE API 的錯誤能被記錄及監控。
+
+建立虛擬環境並安裝 Flask 與 requests：
+\begin{lstlisting}[language=bash,caption={安裝 Python 相依套件}]
+python -m venv .venv
+.venv\Scripts\activate
+pip install flask requests
+python app.py
+\end{lstlisting}
+
+% 第六章
+\chapter{本文件 LaTeX 原始碼}
+
+本章使用 \texttt{lstinputlisting} 直接載入本文件原始碼，保留行號與語法標示，方便對照前述章節的排版設定。
+
+\lstinputlisting[
+    language={[LaTeX]TeX},
+    caption={本文件 LaTeX 原始碼},
+    numbers=left
+]{main.tex}
+
+\end{document}
